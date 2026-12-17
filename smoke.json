@@ -1,0 +1,69 @@
+{
+  "format": 1,
+  "variables": {},
+  "flows": [
+    {
+      "key": "4dede808-4095-4de9-a024-36497ac022c0",
+      "name": "Google Drive · upload binary file",
+      "credentials": [
+        {
+          "type": "plugin:b82c893caf644217369eeac70d821a32c4a6d428fcc4176ae00aff45f88f123a",
+          "name": "Drive smoke account"
+        }
+      ],
+      "settings": {
+        "tags": [
+          "node-smoke-test"
+        ],
+        "timeout_ms": 180000
+      },
+      "definition": {
+        "edges": [
+          {
+            "from": "start",
+            "to": "download"
+          },
+          {
+            "from": "download",
+            "to": "upload"
+          }
+        ],
+        "nodes": [
+          {
+            "id": "start",
+            "type": "trigger.start",
+            "position": {
+              "x": 0,
+              "y": 0
+            },
+            "config": {}
+          },
+          {
+            "id": "download",
+            "type": "core.http",
+            "position": {
+              "x": 280,
+              "y": 0
+            },
+            "config": {
+              "url": "https://example.com/fixture.bin",
+              "responseFormat": "binary"
+            }
+          },
+          {
+            "id": "upload",
+            "type": "tenantpkg.google-drive.drive.upload@0.1.0:17c689412dfdb6957ac136a5beed4358e826dda4df9bb8e9a4db0287e606b3cd",
+            "position": {
+              "x": 560,
+              "y": 0
+            },
+            "config": {
+              "filename": "fixture.bin",
+              "credential": "rustmation:credential:0"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}
