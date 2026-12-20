@@ -266,23 +266,48 @@ mod tests {
         );
     }
 
+    fn parse(body: Value) -> Result<String, String> {
+        receipt(
+            host::HttpResponse {
+                status: 200,
+                headers: vec![("X-Request-Id".into(), "private".into())],
+                body: body.to_string().into_bytes(),
+            },
+            "",
+        )
+    }
+
     #[test]
     fn only_returns_drive_receipt_fields() {
-        let parse = |body: Value| {
-            receipt(
-                host::HttpResponse {
-                    status: 200,
-                    headers: vec![],
-                    body: body.to_string().into_bytes(),
-                },
-                "",
-            )
-        };
+        let expected = json!({
+            "id": "x", "name": "file.bin", "mimeType": CONTENT_TYPE,
+            "parents": ["a", "b"], "size": "42", "webViewLink": "https://drive.google.com/file/d/x/view"
+        });
+        let mut reply = expected.clone();
+        reply["binary"] = json!({"id":"private", "bytes":[1,2]});
+        reply["body"] = json!("private");
+        reply["headers"] = json!([]);
+        reply["status"] = json!(200);
+        assert_eq!(
+            serde_json::from_str::<Value>(&parse(reply).unwrap()).unwrap(),
+            expected
+        );
         assert_eq!(
             parse(json!({"id":"x","parents":null,"private":true})).unwrap(),
             r#"{"id":"x"}"#
         );
-        for bad in [json!({"id":""}), json!({"id":"x","size":42}), json!({})] {
+    }
+
+    #[test]
+    fn requires_a_single_valid_file_receipt() {
+        for bad in [
+            json!({"id":""}),
+            json!({"id":"x","size":42}),
+            json!({"id":"x","parents":"a"}),
+            json!({}),
+            json!([{"id":"x"}]),
+            Value::Null,
+        ] {
             assert!(parse(bad).is_err());
         }
     }

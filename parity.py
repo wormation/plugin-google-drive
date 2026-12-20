@@ -1,5 +1,7 @@
 """Compare installed Drive uploads to native uploads via the isolated mock worker."""
 import argparse
+import base64
+from copy import deepcopy
 import hashlib
 import json
 from pathlib import Path
@@ -15,6 +17,9 @@ NATIVE = "integration.googleDrive"
 DOWNLOAD = dict(url="https://example.com/fixture.bin", responseFormat="binary")
 CONFIG = dict(filename="Résumé 例.bin", parentId="folder_123")
 ACCOUNT = "Drive smoke account"
+LINK = "https://drive.google.com/file/d/example/view"
+FILES = {"first.bin": b"\x00first", "second.bin": b"\xffsecond"}
+MEDIA = "application/octet-stream"
 
 
 def smoke_flow(kind, recipe):
@@ -22,13 +27,85 @@ def smoke_flow(kind, recipe):
         "key": "4dede808-4095-4de9-a024-36497ac022c0", "name": "Google Drive · upload binary file",
         "credentials": [{"type": recipe, "name": ACCOUNT}],
         "settings": {"tags": ["node-smoke-test"], "timeout_ms": 180000},
-        "definition": {"edges": [{"from": "start", "to": "download"}, {"from": "download", "to": "upload"}],
+        "definition": {"edges": [{"from": "start", "to": "download"}, {"from": "download", "to": "upload"},
+                                 {"from": "upload", "to": "receipt"}],
                        "nodes": [
                            dict(id="start", type="trigger.start", position=dict(x=0, y=0), config={}),
                            dict(id="download", type="core.http", position=dict(x=280, y=0), config=DOWNLOAD),
                            dict(id="upload", type=kind, position=dict(x=560, y=0),
-                                config=dict(filename="fixture.bin", credential="rustmation:credential:0"))
+                                config=dict(filename="fixture.bin", credential="rustmation:credential:0")),
+                           dict(id="receipt", type="core.set", position=dict(x=840, y=0),
+                                config=dict(keepOnlySet=True, assignments=[
+                                    dict(name="fileId", value="{{ $json.id }}")]))
                        ]}}]}
+
+
+def output(call, run, node, port="main"):
+    data = call("RunService/GetNodeData", runId=run, nodeId=node, side="DATA_SIDE_OUTPUT",
+                sourceNodeId=node, sourcePort=port)
+    assert data["selected"]["port"] == port, data
+    return json.loads(data["itemsJson"])
+
+
+def check_inputs(call, smoke, calls):
+    """Reopen an HTTP v2 draft, then reject another item's valid run-local ID."""
+    flow_id = smoke["id"]
+    draft = deepcopy(smoke)
+    nodes = {n["id"]: n for n in draft["nodes"]}
+    nodes["download"].update(behaviorVersion=2, configJson=json.dumps(
+        dict(DOWNLOAD, url="https://example.com/{{ $json.file }}")))
+    config = dict(json.loads(nodes["upload"]["configJson"]), parentId=CONFIG["parentId"],
+                  binaryId="{{ $json.binary.id }}", filename="{{ $json.binary.id }}.bin")
+    nodes["upload"]["configJson"] = json.dumps(config)
+    receipt = json.loads(nodes["receipt"]["configJson"])
+    receipt["assignments"].append(dict(name="source", value="{{ $('download').linked().binary.id }}"))
+    nodes["receipt"]["configJson"] = json.dumps(receipt)
+    call("FlowService/SaveFlow", flow=draft, expectedDraftVersion=smoke["draftVersion"])
+    saved = call("FlowService/GetFlow", id=flow_id)["flow"]
+    download, = [n for n in saved["nodes"] if n["id"] == "download"]
+    assert download["behaviorVersion"] == 2
+    upload, = [n for n in saved["nodes"] if n["id"] == "upload"]
+    assert json.loads(upload["configJson"]) == config
+    for case in ("both", "stop", "collect"):
+        calls.clear()
+        if case != "both":
+            upload["configJson"] = json.dumps(dict(config, binaryId="{{ $input.last().binary.id }}"))
+        if case == "collect":
+            upload["settings"] = {"onError": "ON_ERROR_ERROR_OUTPUT"}
+        run = call("RunService/StartRun", flowId=flow_id, draft=saved,
+                   inputJson=json.dumps([dict(file=name) for name in FILES]))["runId"]
+        call("RunService/WatchRun", runId=run)
+        status = call("RunService/GetRun", runId=run)["state"]["run"]
+        downloads = output(call, run, "download")
+        ids = [row["binary"]["id"] for row in downloads]
+        assert len(set(ids)) == 2
+        assert [row["binary"] for row in downloads] == [
+            dict(id=ref, size=len(data)) for ref, data in zip(ids, FILES.values())]
+        if case == "stop":
+            assert status["status"] == "failed" and not calls
+            continue
+        assert status["status"] == "succeeded", status
+        if case == "collect":
+            failure, = output(call, run, "upload", "error")
+            assert failure["error"].startswith("item 0:") and "selected input" in failure["error"]
+            assert failure["item"] == downloads[0]
+        receipts, linked, expected = [], [], []
+        for ref, (name, data) in zip(ids, FILES.items()):
+            if case == "collect" and ref == ids[0]:
+                continue
+            meta = dict(name=ref+".bin", mimeType=MEDIA, parents=["folder_123"])
+            expected.append((meta, MEDIA.encode(), hashlib.sha256(data).hexdigest()))
+            receipts.append(dict(meta, id=name, size=str(len(data)), webViewLink=LINK))
+            linked.append(dict(fileId=name, source=ref))
+        assert calls == expected
+        assert output(call, run, "upload") == receipts
+        assert output(call, run, "receipt") == linked
+    calls.clear()
+    restored = call("VersionService/RestoreVersion", flowId=flow_id, version=smoke["draftVersion"],
+                    expectedDraftVersion=saved["draftVersion"])["flow"]
+    assert restored["nodes"] == smoke["nodes"]
+    assert not calls
+    print("Two HTTP v2 binaries, linked receipts, stop/collect and draft rollback passed", flush=True)
 
 
 def execute(call, kind, config, before=None):
@@ -61,10 +138,10 @@ def check(args):
     def respond(method, path, headers, raw):
         if path == "/token":
             return oauth.exchange(method, path, headers, raw)
-        if path == "/fixture.bin":
+        if path == "/fixture.bin" or path[1:] in FILES:
             assert method == "GET" and headers["x-fixture-origin"] == "https://example.com"
             assert "Authorization" not in headers
-            return 200, payload
+            return 200, FILES.get(path[1:], payload)
         assert method == "POST" and headers["x-fixture-origin"] == ORIGIN
         assert path == "/upload/drive/v3/files?uploadType=multipart&fields=id%2Cname%2CmimeType%2Cparents%2Csize%2CwebViewLink&supportsAllDrives=true"
         assert headers["Authorization"] in ["Bearer access-native", "Bearer access-drive"]
@@ -78,7 +155,7 @@ def check(args):
         meta, part = raw[len(head):-len(tail)].split(b"\r\n--" + boundary + b"\r\nContent-Type: ", 1)
         mime, data = part.split(b"\r\n\r\n", 1)
         metadata = json.loads(meta)
-        assert data == payload
+        assert data in FILES.values() if mode == "pair" else data == payload
         calls.append((metadata, mime, hashlib.sha256(data).hexdigest()))
         if mode == "interrupted":
             return None, None
@@ -86,8 +163,12 @@ def check(args):
             return (401 if mode == "expired" else 403), {"error": "access-drive"}
         if mode in ["limit", "oversize"]:
             return 200, b'{"id":"receipt"}'.ljust(65536 + int(mode == "oversize"))
-        return 200, dict(metadata, id="receipt", size=str(len(data)), body="ignored",
-                         webViewLink="https://drive.google.com/file/d/example/view")
+        if mode == "missing-id":
+            return 200, metadata
+        file_id = next((name for name, blob in FILES.items() if data == blob), "receipt")
+        return 200, dict(metadata, id=file_id, size=str(len(data)), body="ignored",
+                         webViewLink=LINK, private=True, binary={"bytes": "ignored"},
+                         status=200, headers=[]), {"X-Private": "ignored"}
 
     with api.tenant(respond) as call:
         first = call.sql("SELECT id FROM tenants")
@@ -107,6 +188,8 @@ def check(args):
         oauth.authorize(call, account, "drive", AUTH, SCOPE)
         plugin = api.install(call, args.bundle, "wormation/plugin-google-drive" if args.marketplace else None)
         kind, = plugin["kinds"]
+        component = base64.b64decode(json.loads(args.bundle.read_bytes())["component"], validate=True)
+        assert kind == f"tenantpkg.google-drive.drive.upload@{plugin['version']}:{hashlib.sha256(component).hexdigest()}"
         target, = plugin["credentialRequests"]
         assert plugin["providerPin"] == provider["providerPin"] and SCOPE in target["strategy"]
         print(kind, target["id"], recipe["id"], hashlib.sha256(args.bundle.read_bytes()).hexdigest(), flush=True)
@@ -134,12 +217,18 @@ def check(args):
         assert call("RunService/GetRun", runId=run)["state"]["run"]["status"] == "succeeded"
         assert calls == [({"name": "fixture.bin", "mimeType": "application/octet-stream"},
                           b"application/octet-stream", hashlib.sha256(payload).hexdigest())]
+        assert output(call, run, "upload") == [dict(id="receipt", name="fixture.bin", mimeType=MEDIA,
+                                                    size=str(len(payload)), webViewLink=LINK)]
+        assert output(call, run, "receipt") == [dict(fileId="receipt")]
+        mode = "pair"
+        check_inputs(call, saved, calls)
         for mode, config, count, error in [
             ("default", dict(filename="fixture.bin"), 1, None),
             ("typed", dict(CONFIG, mediaType="text/plain; charset=utf-8", binaryId="{{ $json.binary.id }}"), 1, None),
             ("limit", CONFIG, 1, None), ("oversize", CONFIG, 1, "65536 bytes"),
             ("expired", CONFIG, 1, "authorize the credential again"),
             ("denied", CONFIG, 1, "check the parent folder"),
+            ("missing-id", CONFIG, 1, "did not return valid file metadata"),
             ("interrupted", CONFIG, 1, "Google Drive upload"),
             ("max", CONFIG, 1, None), ("too-big", CONFIG, 0, "5,000,000 bytes")
         ]:

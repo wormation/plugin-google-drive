@@ -26,6 +26,10 @@
           {
             "from": "download",
             "to": "upload"
+          },
+          {
+            "from": "upload",
+            "to": "receipt"
           }
         ],
         "nodes": [
@@ -52,7 +56,7 @@
           },
           {
             "id": "upload",
-            "type": "tenantpkg.google-drive.drive.upload@0.1.0:17c689412dfdb6957ac136a5beed4358e826dda4df9bb8e9a4db0287e606b3cd",
+            "type": "tenantpkg.google-drive.drive.upload@0.1.1:7f0994c85f76b94f83a57593fcd2b9b5366d0cfa4d9dab6f07efcf6fd27af81a",
             "position": {
               "x": 560,
               "y": 0
@@ -60,6 +64,23 @@
             "config": {
               "filename": "fixture.bin",
               "credential": "rustmation:credential:0"
+            }
+          },
+          {
+            "id": "receipt",
+            "type": "core.set",
+            "position": {
+              "x": 840,
+              "y": 0
+            },
+            "config": {
+              "keepOnlySet": true,
+              "assignments": [
+                {
+                  "name": "fileId",
+                  "value": "{{ $json.id }}"
+                }
+              ]
             }
           }
         ]
