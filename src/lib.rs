@@ -55,6 +55,31 @@ struct DriveFile {
     web_view_link: Option<String>,
 }
 
+fn folder_id(input: &str) -> Result<&str, String> {
+    let input = input.trim();
+    let Some(path) = input.strip_prefix("https://drive.google.com/drive/") else {
+        return Ok(input);
+    };
+    let mut segments = path.split(['?', '#']).next().unwrap_or_default().split('/');
+    let first = segments.next();
+    let folders = if first == Some("u") {
+        segments
+            .next()
+            .and_then(|n| n.parse::<u32>().ok())
+            .ok_or("Invalid Drive account index")?;
+        segments.next()
+    } else {
+        first
+    };
+    if folders != Some("folders") {
+        return Err("Paste a Drive folder URL or folder ID".into());
+    }
+    segments
+        .next()
+        .filter(|id| !id.is_empty() && segments.all(str::is_empty))
+        .ok_or_else(|| "Missing or invalid Drive folder ID".into())
+}
+
 fn upload(source: &Source) -> Result<String, String> {
     let render = |field: &str| -> Result<String, String> {
         let raw = host::render(field, source)?;
@@ -71,7 +96,8 @@ fn upload(source: &Source) -> Result<String, String> {
     let name = render("filename")?;
     let mime = render("mediaType")?;
     let parent = render("parentId")?;
-    let metadata = multipart(name, &mime, parent.trim())?;
+    let parent = folder_id(&parent)?;
+    let metadata = multipart(name, &mime, parent)?;
     let reply = host::upload(
         &host::HttpRequest {
             method: "POST".into(),
@@ -94,7 +120,7 @@ fn upload(source: &Source) -> Result<String, String> {
         }
         _ => format!("Google Drive upload: {message}"),
     })?;
-    receipt(reply, parent.trim())
+    receipt(reply, parent)
 }
 
 fn multipart(name: String, mime: &str, parent: &str) -> Result<String, String> {
@@ -173,17 +199,24 @@ impl api::exports::wormation::node::node::Guest for Drive {
             display_name: "Google Drive".into(),
             category: "Integrations".into(),
             description: "Upload a workflow file to Google Drive.".into(),
-            icon: "cloud-upload".into(),
+            icon: "plugin:drive".into(),
             inputs: vec!["main".into()],
             outputs: vec!["main".into()],
             dynamic_outputs: false,
             automatic_retry: false,
             requires: vec![Capability::BinaryUpload, Capability::Expressions],
-            config_schema: json!({"fields":[
+            config_schema: json!({"lookups":{"parentId":{
+                "path":"/drive/v3/files",
+                "query":{"q":{"value":"mimeType = 'application/vnd.google-apps.folder' and trashed = false"},
+                    "fields":{"value":"nextPageToken,files(id,name)"},"pageSize":{"value":"25"},
+                    "orderBy":{"value":"name"},"supportsAllDrives":{"value":"true"},"includeItemsFromAllDrives":{"value":"true"}},
+                "page":{"cursor":"pageToken","next":"/nextPageToken"},
+                "items":"/files","label":["/name"],"value":"/id"
+            }},"fields":[
                 {"name":"binaryId","label":"Binary object ID","type":"string","expression":true,"required":true,"default":FILE_ID},
                 {"name":"filename","label":"File name","type":"string","expression":true,"required":true},
                 {"name":"mediaType","label":"Media type","type":"string","expression":true,"default":CONTENT_TYPE},
-                {"name":"parentId","label":"Parent folder ID","type":"string","expression":true,"default":""}
+                {"name":"parentId","label":"Parent folder","type":"string","expression":true,"default":"","placeholder":"My Drive root","description":"Search folders accessible to this app, paste a Drive folder URL or enter an ID. Leave blank for the root."}
             ]}).to_string(),
         }]
     }
@@ -243,6 +276,29 @@ api::export_v3!(Drive with_types_in api);
 mod tests {
     use super::*;
 
+    #[test]
+    fn folder_links_never_fall_back_to_root() {
+        assert_eq!(folder_id("  ").unwrap(), "");
+        assert_eq!(
+            folder_id("https://drive.google.com/drive/u/1/folders/ab-C_2?usp=sharing").unwrap(),
+            "ab-C_2"
+        );
+        assert_eq!(
+            folder_id("https://drive.google.com/drive/folders/abc/").unwrap(),
+            "abc"
+        );
+        for value in [
+            "https://drive.google.com/drive/folders/",
+            "https://drive.google.com/drive/folders/a/b",
+            "https://other.invalid/drive/folders/abc",
+        ] {
+            assert!(
+                folder_id(value)
+                    .and_then(|id| multipart("a".into(), "", id))
+                    .is_err()
+            );
+        }
+    }
     #[test]
     fn validates_metadata_before_upload() {
         let name = "ü".repeat(512);

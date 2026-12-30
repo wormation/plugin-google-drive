@@ -13,8 +13,25 @@ jobs:
         with:
           persist-credentials: false
       - run: cargo test --locked
+      - name: Check standalone OAuth credential
+        shell: python
+        run: |
+          import tomllib
+          from pathlib import Path
+
+          manifest = tomllib.loads(Path("manifest.toml").read_text())
+          assert "requires_provider" not in manifest and not Path("provider.toml").exists()
+          account, = manifest["credential_types"]
+          binding, = manifest["credential_bindings"]
+          assert account["id"] == binding["type"] == "drive" and binding["required"]
+          assert account["auth"]["kind"] == "oauth2_authorization_code"
+          assert account["auth"]["lookup"] == {"path": "/drive/v3/files"}
+          assert account["auth"]["scope"] == "https://www.googleapis.com/auth/drive.file"
+          assert set(manifest["execution"]["drive.upload"]["requires"]) == {"choices:parentId", "binary-upload", "expressions"}
+          assert set(manifest["hosts"]) == {"accounts.google.com", "oauth2.googleapis.com",
+                                            account["origin"].removeprefix("https://")}
       - id: build
-        uses: wormation/plugin-release-action@97bca9720ae4b14fca1d9114e6a8bbf05b12967a # v1.15.0
+        uses: wormation/plugin-release-action@9b0c3c1fb42ccf97a184667d561070cfa7dda8db # v1.23.0
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: google-drive-candidate

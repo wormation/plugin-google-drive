@@ -1,15 +1,37 @@
 id = "google-drive"
-version = "0.1.1"
+version = "0.2.0"
 kinds = ["drive.upload"]
-icon = "cloud-upload"
+icon = "plugin:drive"
 protocol = "0.3.0"
-requires_provider = "google@0.1.0#06a817e1e7bdbba2ab484c5ee389d51906f2abe294363b12bae87d37c098fa39"
+hosts = ["accounts.google.com", "oauth2.googleapis.com", "www.googleapis.com"]
+
+[icons]
+drive = "icons/drive.svg"
 
 [execution."drive.upload"]
 automatic_retry = false
-requires = ["expressions", "binary-upload"]
+requires = ["expressions", "binary-upload", "choices:parentId"]
 
 [[credential_bindings]]
 type = "drive"
 kinds = ["drive.upload"]
 required = true
+
+[[credential_types]]
+id = "drive"
+label = "Google · Drive file upload"
+origin = "https://www.googleapis.com"
+fields = [
+  { name = "client_id", label = "Client ID", secret = false },
+  { name = "client_secret", label = "Client secret", secret = true },
+]
+[credential_types.auth]
+kind = "oauth2_authorization_code"
+client_id = "client_id"
+client_secret = "client_secret"
+authorization_url = "https://accounts.google.com/o/oauth2/v2/auth"
+token_url = "https://oauth2.googleapis.com/token"
+offline = true
+lookup = { path = "/drive/v3/files" }
+scope = "https://www.googleapis.com/auth/drive.file"
+routes = [{ method = "POST", path = "/upload/drive/v3/files" }]

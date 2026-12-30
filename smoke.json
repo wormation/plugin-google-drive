@@ -7,7 +7,7 @@
       "name": "Google Drive · upload binary file",
       "credentials": [
         {
-          "type": "plugin:b82c893caf644217369eeac70d821a32c4a6d428fcc4176ae00aff45f88f123a",
+          "type": "plugin:b31d72a4d86809fb8b575169c94cd99aed05ff0ddeea2594901b84b699a79c87",
           "name": "Drive smoke account"
         }
       ],
@@ -56,7 +56,7 @@
           },
           {
             "id": "upload",
-            "type": "tenantpkg.google-drive.drive.upload@0.1.1:dccdaa6053fa869ea4eb4a2252153ce3c1ba7312a595f542ee0a60227eaf20ae",
+            "type": "tenantpkg.google-drive.drive.upload@0.2.0:68f541ae951757b71fc019237902793fc5607df50aa17ff767c764cd2adf3e4f",
             "position": {
               "x": 560,
               "y": 0

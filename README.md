@@ -1,7 +1,8 @@
-# Google Drive for Wormation
+# <img src="icons/drive.svg" width="36" height="36" alt=""> Google Drive for Wormation
 
-`google-drive` provides `drive.upload` on Wormation 0.32.0 or newer with
-protocol 0.3 active on the server and all workers. The worker streams each
+`google-drive` 0.2.0 provides `drive.upload` with plugin-owned OAuth.
+It requires Wormation 0.77.0 or newer with protocol 0.3 active on the
+server and all workers. The worker streams each
 input file directly to `POST https://www.googleapis.com/upload/drive/v3/files`.
 Only the binary reference and metadata enter the workflow.
 
@@ -9,14 +10,14 @@ Only the binary reference and metadata enter the workflow.
 
 1. Enable the Drive API in Google Cloud. Create a web OAuth client and
    register the exact callback URL shown by Wormation.
-2. Install [Google 0.1.0](https://github.com/wormation/credential-provider-google/releases/tag/v0.1.0).
+2. Verify the package digest and install this plugin.
    Approve **Google · Drive file upload** (`drive`) and `accounts.google.com`,
-   `oauth2.googleapis.com` and `www.googleapis.com`. Create a credential named
-   `Drive smoke account`, enter the client ID and secret and authorize
+   `oauth2.googleapis.com` and `www.googleapis.com`. Grant **binary-upload**
+   and enable the plugin.
+3. Create a credential named `Drive smoke account`. Select **Use OAuth app**
+   for a Google client registered in **Admin settings → OAuth apps**, or
+   enter the client ID and secret. Authorize
    `https://www.googleapis.com/auth/drive.file` with the test account.
-3. Install this package, review its digest, approve the same hosts and
-   Drive binding, grant **binary-upload** for this version and link that
-   account explicitly. Enable the plugin.
 4. Import `smoke.json` with the matching package version and component
    digest. For a live test, replace the placeholder download URL with an
    HTTPS fixture you can share with Google. Each run creates a file.
@@ -28,7 +29,11 @@ Use HTTP Request with **Binary** output upstream. Leave Binary object ID at
 `{{ $json.binary.id }}`. The ID must match the current input item and belong
 to this tenant and run. Set a file name (1–1,024 UTF-8 bytes, no control
 characters), optionally a source MIME type (default `application/octet-stream`)
-and an app-accessible parent folder ID. Leave the parent blank for the root.
+and a **Parent folder**. Approve `choices:parentId` to search by name.
+The picker lists only folders already available to this app under `drive.file`.
+Page through the results if needed. You can also paste a folder URL such as
+`https://drive.google.com/drive/folders/ABC`, type or map an ID, or leave
+the field blank for the root. A link does not grant access to the folder.
 Expressions are evaluated per item. Each successful upload produces one
 receipt on `main`, in input order. Use `{{ $json.id }}` in the next node.
 The only optional fields are `name`, `mimeType`, `parents` (an array),
@@ -53,12 +58,11 @@ republish the native revision to roll back; retain dependencies for pinned
 runs. Automatic retries are disabled. After a lost or invalid reply check
 Drive before retrying, as the upload may already have succeeded.
 
-### Upgrading from 0.1.0
+### Upgrading from 0.1.x
 
-Version 0.1.1 uses SDK 0.3.0 with the same `guest-v3` protocol, Google
-0.1.0 provider, expressions and receipt count. Keep 0.1.0 enabled with its
-credentials and grants for pinned flows and queued runs. Approve 0.1.1
-separately, link the Drive account and select the new version in a draft.
+Keep the old plugin, provider, credentials and grants for pinned flows
+and queued runs. Approve 0.2.0 separately, authorize a new Drive credential
+and select it with the new version in a draft.
 Check the file IDs and downstream action count before publishing. To roll
 back, restore the previous revision and republish without replaying uploads.
 
@@ -72,9 +76,9 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 sh build.sh
 wasm-tools component wit plugin.wasm
-wormation-server plugin pack --manifest manifest.toml --provider-manifest provider.toml \
+wormation-server plugin pack --manifest manifest.toml \
   --component plugin.wasm --output target/google-drive.wormation-plugin
-python3 -B parity.py --wormation ../../wormation --provider PATH_TO_GOOGLE_BUNDLE
+python3 -B parity.py --wormation ../../wormation
 ```
 
 The parity test needs Docker, the debug server and the isolated worker
@@ -83,10 +87,11 @@ It uses disposable tenants and loopback responses for OAuth, fixture
 downloads and uploads. It imports the smoke flow, then saves and reopens
 an HTTP Request v2 draft with two distinct binaries. It checks multipart
 digests, receipt fields, linked inputs, errors, limits and draft rollback.
+Set `WORMATION_PREVIOUS_SERVER` to a pre-retirement server binary to seed
+the disposable tenant. Add `--previous PATH_TO_DRIVE_0.1.1 --legacy-provider PATH_TO_GOOGLE_0.1.0`
+to check an upgrade and rollback without replaying the old upload.
 The component must export `wormation:node/node@0.3.0`. Use
 `--bundle PATH --export-smoke smoke.json` to pin the flow to a verified
-candidate. For published assets add `--marketplace` and, with the
-matching core replacement catalog, `--migration` to test editor and MCP
-review, publication, pinning and rollback.
+candidate. For published assets add `--marketplace`.
 
 Releases use the [Wormation release action](https://github.com/wormation/plugin-release-action) on version tags matching the package manifest.
